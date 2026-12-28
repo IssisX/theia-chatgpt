@@ -1,5 +1,7 @@
 #include "gpu.hpp"
 #include "draw.hpp"
+#include "guide.hpp"
+#include "measure.hpp"
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <cmath>
@@ -33,8 +35,11 @@ public:
     void setSetup(int newRevision,Setup s){
         if(revision==newRevision) return;
         gpu.reset(s); revision=newRevision;
+        center=frameCenter(gpu.particles(),gpu.size());
+        preview=makeGuide(s);draw.setGuide(preview.lines);
+        baseline=measure(gpu);
     }
-    float frame(bool run,float yaw,float pitch,float zoom,int view,bool bare,int width,int height){
+    float frame(bool run,float yaw,float pitch,float zoom,int view,bool bare,int width,int height,bool showGuide){
         if(width>0 && height>0 && (width!=displayWidth||height!=displayHeight)) {
             displayWidth=width; displayHeight=height; recreate();
         }
@@ -54,10 +59,11 @@ public:
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,0,VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
         const auto camera=cameraFor(displayWidth>0?displayWidth:int(extent.width),displayHeight>0?displayHeight:int(extent.height),
-            yaw,pitch,zoom,view,bare);
-        draw.record(extent,views[index],depthView,camera);
+            yaw,pitch,zoom,view,bare,center);
+        draw.record(extent,views[index],depthView,camera,showGuide && gpu.time()==0);
         transition(images[index],VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0);
+        gpu.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         check(vkEndCommandBuffer(gpu.command),"end frame");
         VkPipelineStageFlags waitStage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.waitSemaphoreCount=1; submit.pWaitSemaphores=&acquired;
@@ -72,7 +78,18 @@ public:
         else check(result,"present frame");
         return gpu.time();
     }
+    void read(float* out){
+        const auto now=measure(gpu);
+        const double l=angularNorm(baseline), e=std::abs(baseline.energy);
+        const double delta=std::hypot(std::hypot(now.lx-baseline.lx,now.ly-baseline.ly),now.lz-baseline.lz);
+        out[0]=float(e>1e-8?100*(now.energy-baseline.energy)/e:std::numeric_limits<double>::quiet_NaN());
+        out[1]=float(l>1e-8?100*delta/l:std::numeric_limits<double>::quiet_NaN());
+        out[2]=float(now.separation);out[3]=float(now.radial);out[4]=float(now.shock);out[5]=float(now.mass);
+        out[6]=float(displayWidth);out[7]=float(displayHeight);out[8]=float(extent.width);out[9]=float(extent.height);
+        out[10]=float(preview.contactTime);out[11]=float(preview.finalSeparation);
+    }
 private:
+    V4 center{};Guide preview;Metrics baseline{};
     int revision=-1, displayWidth=0, displayHeight=0;
     VkSwapchainKHR swap{};
     VkExtent2D extent{};
@@ -152,6 +169,7 @@ private:
         check(vkAllocateMemory(gpu.device,&mem,nullptr,&depthMemory),"depth memory");
         check(vkBindImageMemory(gpu.device,depth,depthMemory,0),"bind depth"); depthView=view(depth,VK_FORMAT_D32_SFLOAT,VK_IMAGE_ASPECT_DEPTH_BIT);
         draw.init(gpu,format);
+        draw.setGuide(preview.lines);
         return true;
     }
 
@@ -164,11 +182,17 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_issisx_impactforge_Native_create(JNI
     try{auto s=std::make_unique<forge::Session>(); s->init(env,surface); return reinterpret_cast<jlong>(s.release());}
     catch(const std::exception& e){forge::error(env,e); return 0;}
 }
-extern "C" JNIEXPORT jfloat JNICALL Java_com_issisx_impactforge_Native_frame(JNIEnv* env,jobject,jlong handle,jint rev,jfloat angle,jfloat speed,jfloat ratio,jfloat core,jfloat spin,jint seed,jboolean run,jfloat yaw,jfloat pitch,jfloat zoom,jint view,jboolean bare,jint width,jint height){
+extern "C" JNIEXPORT jfloat JNICALL Java_com_issisx_impactforge_Native_frame(JNIEnv* env,jobject,jlong handle,jint rev,jfloat angle,jfloat speed,jfloat ratio,jfloat core,jfloat spin,jint seed,jboolean run,jfloat yaw,jfloat pitch,jfloat zoom,jint view,jboolean bare,jint width,jint height,jboolean guide){
     try{
         auto& s=*reinterpret_cast<forge::Session*>(handle);
         s.setSetup(rev,{angle,speed,ratio,core,spin,uint32_t(seed)});
-        return s.frame(run,yaw,pitch,zoom,view,bare,width,height);
+        return s.frame(run,yaw,pitch,zoom,view,bare,width,height,guide);
     }catch(const std::exception& e){forge::error(env,e); return -1;}
 }
 extern "C" JNIEXPORT void JNICALL Java_com_issisx_impactforge_Native_destroy(JNIEnv*,jobject,jlong handle){delete reinterpret_cast<forge::Session*>(handle);}
+
+extern "C" JNIEXPORT void JNICALL Java_com_issisx_impactforge_Native_read(JNIEnv* env,jobject,jlong handle,jfloatArray output){
+    if(env->GetArrayLength(output)<12)return;
+    float values[12]{};reinterpret_cast<forge::Session*>(handle)->read(values);
+    env->SetFloatArrayRegion(output,0,12,values);
+}

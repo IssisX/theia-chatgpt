@@ -3,7 +3,7 @@
 Fresh implementation, authored against the owner's December 28, 2026 brief. No previous simulator source, assets or UI is included. Android application ID: com.issisx.impactforge. The previously configured private signing secret is used only for signing.
 
 ## First milestone
-A Vulkan 1.3 storage-buffer particle solver, deterministic two-body initial conditions, direct all-pairs SPH density and symmetric pressure/gravity forces, kick-drift-kick integration, artificial viscosity and shock heating. Native Vulkan particle drawing and camera; native Compose controls. The first particle count is deliberately small.
+A Vulkan 1.3 storage-buffer particle solver, deterministic two-body initial conditions, direct all-pairs SPH density and symmetric pressure/gravity forces, kick-drift-kick integration, artificial viscosity and shock heating. Native Vulkan particle drawing with density-gradient shading, centered camera, calculated point-mass approach guide, native Compose controls and exportable live measurements. The first particle count is deliberately small.
 
 This is an **experimental numerical baseline**, not a validated lunar-formation model. It uses an idealized gamma=2 pressure law and pressure-supported Lane-Emden initial planets, not measured iron/rock EOS. No measured moon outcomes, tree gravity, capped spatial neighbors, adaptive thermal scaling, clump or orbital identification, HDR surface reconstruction, replay or persistent background runs are claimed. Direct all-pairs work does not scale to 250,000. These are outstanding requirements, not hidden switches. Phone operation is unverified.
 

@@ -152,7 +152,7 @@ void Gpu::reset(const Setup& s){
     std::memset(storage[1].mapped,0,count*sizeof(V4)); std::memset(storage[2].mapped,0,count*sizeof(V4)*2); elapsed=0;
     begin();
     barrier(VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-    dispatch(0,0); submit();
+    dispatch(0,0); dispatch(1,0); submit();
 }
 void Gpu::poisonOutputs(){
     check(vkQueueWaitIdle(queue),"wait before poison");

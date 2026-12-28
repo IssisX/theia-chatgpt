@@ -2,7 +2,7 @@
 struct Particle { vec4 pos; vec4 vel; vec4 origin; vec4 history; };
 layout(std430,set=0,binding=0) readonly buffer Particles { Particle p[]; };
 layout(std430,set=0,binding=1) readonly buffer Density { vec4 rho[]; };
-layout(push_constant) uniform Camera { vec4 projection; vec4 angles; } c;
+layout(push_constant) uniform Camera { vec4 projection; vec4 angles; vec4 target; } c;
 layout(location=0) out vec2 local;
 layout(location=1) out vec3 tint;
 layout(location=2) out float bare;
@@ -12,7 +12,7 @@ layout(location=5) out vec4 surfaceNormal;
 const vec2 quad[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
 void main(){
     Particle a=p[gl_InstanceIndex];
-    vec3 v=a.pos.xyz;
+    vec3 v=a.pos.xyz-c.target.xyz;
     float sy=sin(c.angles.x), cy=cos(c.angles.x), sx=sin(c.angles.y), cx=cos(c.angles.y);
     v=vec3(cy*v.x+sy*v.z,v.y,-sy*v.x+cy*v.z);
     v=vec3(v.x,cx*v.y-sx*v.z,sx*v.y+cx*v.z);

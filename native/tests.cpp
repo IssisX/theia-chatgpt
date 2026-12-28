@@ -1,4 +1,6 @@
 #include "gpu.hpp"
+#include "guide.hpp"
+#include "measure.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -49,6 +51,9 @@ void geometryTest(){
         Setup s{}; s.angle=angle;s.speed=speed;s.ratio=ratio;
         auto p=makeInitial(2048,s); auto b=bodies(p.data(),uint32_t(p.size()));
         auto a=approach(s);
+        auto guide=makeGuide(s);
+        if(guide.lines.empty()||guide.lines.size()>1024||guide.radialAtContact>=0||std::abs(guide.finalSeparation-a.contact)>0.06)
+            throw std::runtime_error("Two-body guide did not reach contact");
         if(std::abs(separation(b)-a.separation)>1e-5 || approachRate(b)>=0 || std::abs(approachRate(b)-a.radial)>1e-5)
             throw std::runtime_error("Incorrect initial approach vector");
         if(std::abs((b[1].vy-b[0].vy)-a.transverse)>1e-5) throw std::runtime_error("Incorrect transverse velocity");
@@ -77,6 +82,9 @@ int main(int argc,char** argv){
             }
         }
         auto after=totals(gpu.particles(),n);
+        auto measured=measure(gpu);
+        if(std::abs(measured.energy-after.energy)>0.00005||std::abs(measured.lz-after.lz)>0.000001)
+            throw std::runtime_error("Live energy or momentum report disagrees with independent pair sum");
         double e=std::abs((after.energy-before.energy)/before.energy);
         double p=std::hypot(std::hypot(after.px-before.px,after.py-before.py),after.pz-before.pz);
         double l=std::hypot(std::hypot(after.lx-before.lx,after.ly-before.ly),after.lz-before.lz);

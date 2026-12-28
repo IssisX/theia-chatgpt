@@ -1,6 +1,9 @@
 #include "draw.hpp"
 #include "particles_vert.hpp"
 #include "particles_frag.hpp"
+#include "guide_vert.hpp"
+#include "guide_frag.hpp"
+#include <cstring>
 namespace forge {
 void ParticleDraw::init(Gpu& owner,VkFormat format){
         reset(); gpu=&owner;
@@ -30,15 +33,45 @@ void ParticleDraw::init(Gpu& owner,VkFormat format){
         pc.pMultisampleState=&ms; pc.pDepthStencilState=&ds; pc.pColorBlendState=&blend; pc.pDynamicState=&dyn; pc.layout=layout;
         auto result=vkCreateGraphicsPipelines(gpu->device,VK_NULL_HANDLE,1,&pc,nullptr,&pipeline);
         vkDestroyShaderModule(gpu->device,vs,nullptr); vkDestroyShaderModule(gpu->device,fs,nullptr); check(result,"graphics pipeline");
+        // A separate, subdued line overlay for the calculated two-body guide.
+        vs=gpu->shader(guide_vert,sizeof(guide_vert)); fs=gpu->shader(guide_frag,sizeof(guide_frag));
+        stages[0].module=vs; stages[1].module=fs;
+        VkVertexInputBindingDescription binding{0,sizeof(V4),VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attribute{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0};
+        vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;
+        vertex.vertexAttributeDescriptionCount=1;vertex.pVertexAttributeDescriptions=&attribute;
+        assembly.topology=VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+        ds.depthTestEnable=VK_FALSE;ds.depthWriteEnable=VK_FALSE;
+        result=vkCreateGraphicsPipelines(gpu->device,VK_NULL_HANDLE,1,&pc,nullptr,&guidePipeline);
+        vkDestroyShaderModule(gpu->device,vs,nullptr);vkDestroyShaderModule(gpu->device,fs,nullptr);check(result,"guide graphics pipeline");
+        VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=sizeof(V4)*1024;bc.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;bc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+        check(vkCreateBuffer(gpu->device,&bc,nullptr,&guideBuffer),"guide buffer");
+        VkMemoryRequirements req{};vkGetBufferMemoryRequirements(gpu->device,guideBuffer,&req);
+        VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};ma.allocationSize=req.size;ma.memoryTypeIndex=gpu->memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(vkAllocateMemory(gpu->device,&ma,nullptr,&guideMemory),"guide memory");
+        check(vkBindBufferMemory(gpu->device,guideBuffer,guideMemory,0),"guide bind");
+        check(vkMapMemory(gpu->device,guideMemory,0,VK_WHOLE_SIZE,0,&guideMapped),"guide map");
     }
 void ParticleDraw::reset(){
     if(gpu){
+        if(guideMapped) vkUnmapMemory(gpu->device,guideMemory);
+        if(guideBuffer) vkDestroyBuffer(gpu->device,guideBuffer,nullptr);
+        if(guideMemory) vkFreeMemory(gpu->device,guideMemory,nullptr);
+        if(guidePipeline) vkDestroyPipeline(gpu->device,guidePipeline,nullptr);
         if(pipeline) vkDestroyPipeline(gpu->device,pipeline,nullptr);
         if(layout) vkDestroyPipelineLayout(gpu->device,layout,nullptr);
     }
-    pipeline=VK_NULL_HANDLE; layout=VK_NULL_HANDLE; gpu=nullptr;
+    pipeline=VK_NULL_HANDLE; guidePipeline=VK_NULL_HANDLE; layout=VK_NULL_HANDLE;
+    guideBuffer=VK_NULL_HANDLE;guideMemory=VK_NULL_HANDLE;guideMapped=nullptr;guideCount=0;gpu=nullptr;
 }
-void ParticleDraw::record(VkExtent2D extent,VkImageView colorView,VkImageView depthView,const Camera& camera){
+void ParticleDraw::setGuide(const std::vector<V4>& points){
+    if(!guideMapped) return;
+    if(points.size()>1024 || points.size()%2) throw std::runtime_error("Guide vertex limit exceeded");
+    guideCount=uint32_t(points.size());
+    if(guideCount) std::memcpy(guideMapped,points.data(),points.size()*sizeof(V4));
+}
+void ParticleDraw::record(VkExtent2D extent,VkImageView colorView,VkImageView depthView,const Camera& camera,bool showGuide){
+    if(showGuide && guideCount) gpu->barrier(VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_WRITE_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
     VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView=colorView; color.imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; color.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
     color.storeOp=VK_ATTACHMENT_STORE_OP_STORE; color.clearValue.color={{0.0f,0.0f,0.0f,1.0f}};
@@ -55,6 +88,12 @@ void ParticleDraw::record(VkExtent2D extent,VkImageView colorView,VkImageView de
     vkCmdBindDescriptorSets(gpu->command,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&gpu->descriptors,0,nullptr);
     vkCmdPushConstants(gpu->command,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
     vkCmdDraw(gpu->command,6,gpu->size(),0,0);
+    if(showGuide && guideCount){
+        VkDeviceSize offset=0;
+        vkCmdBindPipeline(gpu->command,VK_PIPELINE_BIND_POINT_GRAPHICS,guidePipeline);
+        vkCmdBindVertexBuffers(gpu->command,0,1,&guideBuffer,&offset);
+        vkCmdDraw(gpu->command,guideCount,1,0,0);
+    }
     vkCmdEndRendering(gpu->command);
 }
 }

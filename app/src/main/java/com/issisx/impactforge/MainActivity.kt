@@ -1,6 +1,8 @@
 package com.issisx.impactforge
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -19,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,7 +44,8 @@ internal object Native {
     external fun create(surface: Surface): Long
     external fun frame(handle: Long, revision: Int, angle: Float, speed: Float, ratio: Float, core: Float,
                        spin: Float, seed: Int, run: Boolean, yaw: Float, pitch: Float, zoom: Float,
-                       view: Int, bare: Boolean, width: Int, height: Int): Float
+                       view: Int, bare: Boolean, width: Int, height: Int, guide: Boolean): Float
+    external fun read(handle: Long, output: FloatArray)
     external fun destroy(handle: Long)
 }
 
@@ -53,8 +57,9 @@ internal data class Setup(
 }
 internal data class Control(
     val setup: Setup = Setup(), val revision: Int = 0, val running: Boolean = false,
-    val view: Int = 0, val bare: Boolean = false, val aim: Boolean = false
+    val view: Int = 0, val bare: Boolean = false, val aim: Boolean = false, val guide: Boolean = true
 )
+internal data class Reading(val values: FloatArray,val fps: Float,val worstMs: Float,val time: Float)
 internal class Controller(context: Context) {
     private val preferences = context.getSharedPreferences("forge_settings", Context.MODE_PRIVATE)
     private fun read(prefix: String) = Setup(
@@ -74,6 +79,7 @@ internal class Controller(context: Context) {
     @Volatile var clock = 0f
     @Volatile var error: String? = null
     @Volatile var ready = false
+    @Volatile var reading: Reading? = null
 
     private fun change(next: Control) { state = next; commands = next }
     private fun save(prefix: String, s: Setup) {
@@ -90,8 +96,9 @@ internal class Controller(context: Context) {
     fun toggle() { change(state.copy(running=!state.running,aim=false)) }
     fun setView(view: Int) = change(state.copy(view=view))
     fun setBare(bare: Boolean) = change(state.copy(bare=bare))
+    fun setGuide(guide: Boolean) = change(state.copy(guide=guide))
     fun setAim(aim: Boolean) = change(state.copy(aim=aim))
-    fun onSurfaceLost() { ready=false; clock=0f; change(state.copy(running=false)) }
+    fun onSurfaceLost() { ready=false; clock=0f; reading=null; change(state.copy(running=false)) }
 }
 
 private class ForgeSurface(context: Context, private val controller: Controller) : SurfaceView(context), SurfaceHolder.Callback {
@@ -122,11 +129,21 @@ private class ForgeSurface(context: Context, private val controller: Controller)
                 handle=Native.create(surface)
                 check(handle!=0L) { "Vulkan did not create a session" }
                 controller.ready=true
+                val stats=FloatArray(12)
+                var reportAt=System.nanoTime();var frames=0;var worst=0L;var revision=-1
                 while(active) {
+                    val frameAt=System.nanoTime()
                     val c=controller.commands
                     val s=c.setup
                     controller.clock=Native.frame(handle,c.revision,s.angle,s.speed,s.ratio,s.core,s.spin,s.seed,
-                        c.running,controller.yaw,controller.pitch,controller.zoom,c.view,c.bare,displayWidth,displayHeight)
+                        c.running,controller.yaw,controller.pitch,controller.zoom,c.view,c.bare,displayWidth,displayHeight,c.guide)
+                    val now=System.nanoTime();frames++;worst=maxOf(worst,now-frameAt)
+                    if(c.revision!=revision||now-reportAt>=500_000_000L) {
+                        Native.read(handle,stats)
+                        val span=now-reportAt
+                        controller.reading=Reading(stats.copyOf(),if(span>0) frames*1e9f/span else 0f,worst/1e6f,controller.clock)
+                        reportAt=now;frames=0;worst=0;revision=c.revision
+                    }
                 }
             } catch(t: Throwable) {
                 controller.error=t.message ?: t.javaClass.simpleName
@@ -190,8 +207,9 @@ class MainActivity : ComponentActivity() {
     var time by remember { mutableFloatStateOf(0f) }
     var ready by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reading by remember { mutableStateOf<Reading?>(null) }
     LaunchedEffect(c) {
-        while(true) { time=c.clock; ready=c.ready; error=c.error; delay(250) }
+        while(true) { time=c.clock; ready=c.ready; error=c.error; reading=c.reading; delay(250) }
     }
     LaunchedEffect(state.running) { if(state.running) expanded=false }
     val horizontalFold=windowInfo.filterIsInstance<FoldingFeature>()
@@ -221,7 +239,7 @@ class MainActivity : ComponentActivity() {
                 val m=if(wide) Modifier.align(Alignment.CenterEnd).width(controlsWidth).fillMaxHeight()
                     else Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .height((maxHeight-sceneHeight-hingeHeight).coerceAtLeast(0.dp))
-                Controls(c,page,{page=it},m.background(Color(0xFF080D10)))
+                Controls(c,page,{page=it},reading,m.background(Color(0xFF080D10)))
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -252,12 +270,15 @@ private val presets=listOf(
     Preset("Direct collision","Zero angle, near escape speed",Setup(angle=0f)),
     Preset("Larger impactor","Thirty percent of Earth's mass",Setup(angle=38f,ratio=.30f))
 )
-@Composable private fun Controls(c: Controller,page: Int,onPage: (Int)->Unit,modifier: Modifier) {
+@Composable private fun Controls(c: Controller,page: Int,onPage: (Int)->Unit,reading: Reading?,modifier: Modifier) {
     val state=c.state
     Column(modifier.padding(horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            FilledTonalButton(onClick={onPage(0)}) { Text("Crash") }
-            FilledTonalButton(onClick={onPage(1)}) { Text("View") }
+            listOf("Crash","View","Data").forEachIndexed { i,label ->
+                TextButton(onClick={onPage(i)},modifier=Modifier.weight(1f),colors=ButtonDefaults.textButtonColors(containerColor=if(page==i) Field else Black,contentColor=if(page==i) Accent else Quiet)) {
+                    Text(label,maxLines=1)
+                }
+            }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(page==0) {
@@ -281,7 +302,8 @@ private val presets=listOf(
                 FilledTonalButton(onClick={c.setAim(!state.aim)},enabled=!state.running,modifier=Modifier.fillMaxWidth()) { Text(if(state.aim) "Finish aiming" else "Drag to aim") }
                 FilledTonalButton(onClick={c.setup(s.copy(seed=s.seed+1))},enabled=!state.running,modifier=Modifier.fillMaxWidth()) { Text("New seed · "+s.seed) }
                 Text("2,048 particles · direct SPH baseline",color=Quiet,style=MaterialTheme.typography.labelSmall)
-            } else {
+                Text("Thin lines show the point-mass approach, not a prediction of debris.",color=Quiet,style=MaterialTheme.typography.labelSmall)
+            } else if(page==1) {
                 Text("Particle views",style=MaterialTheme.typography.titleMedium)
                 listOf("Shaded matter","Internal energy","Speed","Material").forEachIndexed { index,label ->
                     FilledTonalButton(onClick={c.setView(index)},modifier=Modifier.fillMaxWidth(),
@@ -292,7 +314,35 @@ private val presets=listOf(
                     Text("Bare particles",modifier=Modifier.weight(1f))
                     Switch(checked=state.bare,onCheckedChange=c::setBare)
                 }
+                Row(Modifier.fillMaxWidth().background(Field).padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text("Approach guide",modifier=Modifier.weight(1f))
+                    Switch(checked=state.guide,onCheckedChange=c::setGuide)
+                }
                 FilledTonalButton(onClick={c.yaw=0f;c.pitch=0f;c.zoom=6.5f},modifier=Modifier.fillMaxWidth()) { Text("Reframe") }
+            } else {
+                Text("Measured run",style=MaterialTheme.typography.titleMedium)
+                val context=LocalContext.current
+                if(reading!=null) {
+                    val v=reading.values
+                    fun pct(x:Float)=if(x.isFinite()) "%+.4f%%".format(x) else "Not defined"
+                    val rows=listOf(
+                        "Energy drift" to pct(v[0]),"Angular momentum drift" to pct(v[1]),
+                        "Original body separation" to "%.3f Earth radii".format(v[2]),
+                        "Original centers' radial speed" to "%+,d mph".format((v[3]*17692f).roundToInt()),
+                        "Shock heat (model units)" to "%.5f".format(v[4]),"Total mass (Earth masses)" to "%.6f".format(v[5]),
+                        "Rendered frames / second" to "%.1f".format(reading.fps),"Worst recent frame" to "%.1f ms".format(reading.worstMs),
+                        "View pixels" to "%d × %d".format(v[6].toInt(),v[7].toInt()),
+                        "Vulkan image pixels" to "%d × %d".format(v[8].toInt(),v[9].toInt()))
+                    rows.forEach { (name,value) ->
+                        Text(name,color=Quiet,style=MaterialTheme.typography.labelSmall)
+                        Text(value,style=MaterialTheme.typography.bodyLarge)
+                    }
+                    FilledTonalButton(onClick={
+                        val report="Impact Forge\\nModel time: "+reading.time+"\\nSetup: "+state.setup+"\\n"+rows.joinToString("\\n"){it.first+": "+it.second}
+                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Impact Forge report",report))
+                    },modifier=Modifier.fillMaxWidth()) { Text("Copy report") }
+                    Text("Negative radial speed means the original material centers are closing. After mixing they are not individual clumps.",color=Quiet,style=MaterialTheme.typography.labelSmall)
+                } else Text("No completed GPU frame yet",color=Quiet)
             }
         }
     }
