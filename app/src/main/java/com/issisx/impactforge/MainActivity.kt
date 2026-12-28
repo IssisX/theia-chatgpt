@@ -23,7 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
-import androidx.window.layout.WindowLayoutInfo
+import androidx.window.layout.DisplayFeature
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -164,16 +165,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val controller=Controller(this)
-        val layouts=WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this)
+        val layouts=WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this).map { it.displayFeatures }
         setContent {
-            val windowInfo by layouts.collectAsState(initial=WindowLayoutInfo(emptyList()))
+            val windowInfo by layouts.collectAsState(initial=emptyList<DisplayFeature>())
             MaterialTheme(colorScheme=darkColorScheme(primary=Accent,onPrimary=Black,background=Black,surface=Field,onSurface=Color.White)) {
                 ForgeScreen(controller,windowInfo)
             }
         }
     }
 }
-@Composable private fun ForgeScreen(c: Controller, windowInfo: WindowLayoutInfo) {
+@Composable private fun ForgeScreen(c: Controller, windowInfo: List<DisplayFeature>) {
     val state=c.state
     var expanded by remember { mutableStateOf(true) }
     var page by remember { mutableIntStateOf(0) }
@@ -184,7 +185,7 @@ class MainActivity : ComponentActivity() {
         while(true) { time=c.clock; ready=c.ready; error=c.error; delay(250) }
     }
     LaunchedEffect(state.running) { if(state.running) expanded=false }
-    val horizontalFold=windowInfo.displayFeatures.filterIsInstance<FoldingFeature>()
+    val horizontalFold=windowInfo.filterIsInstance<FoldingFeature>()
         .firstOrNull { it.isSeparating && it.orientation==FoldingFeature.Orientation.HORIZONTAL }
     val density=LocalDensity.current
     Column(Modifier.fillMaxSize().background(Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
