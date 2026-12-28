@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.max
 import com.issisx.theia.model.Covered
 import com.issisx.theia.model.RunMode
@@ -195,7 +197,11 @@ internal fun CoverLayout(screen: Screen) {
 internal fun Notes(screen: Screen, seen: Float, modifier: Modifier, onCorner: (IntOffset) -> Unit) {
     // Clear of the names at the right edge.
     Column(modifier.padding(end = NavWidth.forWords + 8.dp).onCorner(onCorner), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (!screen.memory.hidden && seen > 0f) Legend(screen.legend(screen.state.viewMode), Modifier.alpha(seen))
+        if (!screen.memory.hidden && seen > 0f) {
+            Txt("IMPACT LAB", Modifier.alpha(seen), size = 14.sp, color = Ink.amber,
+                weight = FontWeight.SemiBold, maxLines = 1, shadow = true)
+            Legend(screen.legend(screen.state.viewMode), Modifier.alpha(seen))
+        }
         WarmLine(screen.state.telemetry.duty)
         FileLine(screen.state)
     }

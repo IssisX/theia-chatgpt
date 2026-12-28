@@ -31,8 +31,8 @@ internal object Ink {
     val soft = Color(0xFFA3B3BD)
     val faint = Color(0xFF6E7F89)
     /** Solid for the one thing to press next, a line or a tick for what is set. */
-    val amber = Color(0xFFF4B63F)
-    val amberPressed = Color(0xFFD99F2C)
+    val amber = Color(0xFFD2B9FF)
+    val amberPressed = Color(0xFFAD91E6)
     /** Where a moon forms. */
     val moon = Color(0xFFC9D6DE)
     val cyan = Color(0xFF67D6F5)

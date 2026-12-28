@@ -40,6 +40,7 @@ def check(apk, abis):
     run = lambda *cmd: subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
     badging = run(newest_tool("aapt2"), "dump", "badging", apk).stdout
     expect("package: name='com.issisx.theiachatgpt'" in badging, "application id")
+    expect("application-label:'Impact Lab'" in badging, "distinct launcher label")
     number = os.environ.get("GITHUB_RUN_NUMBER", "1")
     expect(f"versionCode='{number}'" in badging, f"version {number}, more than any build before")
     expect("dkVersion:'33'" in badging, "minimum Android 13 (API 33)")

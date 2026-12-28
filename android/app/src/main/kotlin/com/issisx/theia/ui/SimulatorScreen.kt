@@ -298,7 +298,7 @@ private fun FatalMessage(error: String, actions: SimActions, modifier: Modifier)
                 Txt(error, size = 12.sp, mono = true)
             }
             Txt(
-                "Close Theia completely and open it again. If the message comes back, " +
+                "Close Impact Lab completely and open it again. If the message comes back, " +
                     "this device's graphics driver cannot run the physics.",
                 size = 14.sp, color = Ink.soft, align = TextAlign.Center,
             )

@@ -206,14 +206,18 @@ jobs:
           export KEY_PASS
           unset SIGNING_SECRET
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Theia-ChatGPT.apk unsigned/app-release-unsigned.apk
-          actual=$("$tools/apksigner" verify --print-certs Theia-ChatGPT.apk | sed -n 's/.*certificate SHA-256 digest: //p')
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Impact-Lab.apk unsigned/app-release-unsigned.apk
+          actual=$("$tools/apksigner" verify --print-certs Impact-Lab.apk | sed -n 's/.*certificate SHA-256 digest: //p')
           test "${actual,,}" = "$CERT_SHA256"
-          "$tools/zipalign" -c -P 16 4 Theia-ChatGPT.apk
+          "$tools/zipalign" -c -P 16 4 Impact-Lab.apk
+          badging=$("$tools/aapt2" dump badging Impact-Lab.apk)
+          grep -F "package: name='com.issisx.theiachatgpt'" <<< "$badging"
+          grep -Fx "application-label:'Impact Lab'" <<< "$badging"
+          grep -F "launchable-activity: name='com.issisx.theia.MainActivity'" <<< "$badging"
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.sign.outputs.signed == 'true'
         with:
-          name: Theia-ChatGPT-installable
-          path: Theia-ChatGPT.apk
+          name: Impact-Lab-installable
+          path: Impact-Lab.apk
           if-no-files-found: error
