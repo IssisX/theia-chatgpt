@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide=maxWidth>=600.dp && horizontalFold==null
+            val availableHeight=maxHeight
             val hingeTop=horizontalFold?.let { with(density){it.bounds.top.toDp()} }
             val hingeHeight=horizontalFold?.let { with(density){it.bounds.height().toDp()} } ?: 0.dp
             if(wide) {
@@ -204,7 +205,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 Column(Modifier.fillMaxSize()) {
                     if(hingeTop!=null && expanded) {
-                        Scene(c,ready,error,Modifier.fillMaxWidth().height((hingeTop-48.dp).coerceIn(100.dp,maxHeight*.65f)))
+                        Scene(c,ready,error,Modifier.fillMaxWidth().height((hingeTop-48.dp).coerceIn(minOf(100.dp,availableHeight*.65f),availableHeight*.65f)))
                         Spacer(Modifier.height(hingeHeight))
                     } else {
                         Scene(c,ready,error,Modifier.fillMaxWidth().weight(if(expanded) 1.25f else 1f))
