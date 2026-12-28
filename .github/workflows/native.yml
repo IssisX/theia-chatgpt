@@ -157,23 +157,31 @@ jobs:
       - name: Sign with the owner's stable private key
         id: sign
         env:
-          KEY_B64: ${{ secrets.THEIA_SIGNING_KEY_B64 }}
-          KEY_PASS: ${{ secrets.THEIA_SIGNING_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.THEIA_SIGNING_KEY_ALIAS }}
-          CERT_SHA256: ${{ secrets.THEIA_SIGNING_CERT_SHA256 }}
+          SIGNING_SECRET: ${{ secrets.THEIA_SIGNING_BUNDLE }}
+          CERT_SHA256: 5ce9ed606bc543db7a6f4a36c94e5c34012e94fca42b02f96f345fe67a8aec90
         run: |
-          if [[ -z "$KEY_B64" || -z "$KEY_PASS" || -z "$KEY_ALIAS" || -z "$CERT_SHA256" ]]; then
-            echo "::warning::Signing not configured. No installable APK will be published."
-            exit 0
+          if [[ -z "$SIGNING_SECRET" ]]; then
+            echo "::error::Private signing bundle not configured; cannot deliver an installable APK."
+            exit 1
           fi
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$KEY_B64" | base64 -d > "$key"
+          python3 - "$key" <<'PY'
+          import os, sys, json, base64
+          from pathlib import Path
+          bundle = json.loads(os.environ["SIGNING_SECRET"])
+          Path(sys.argv[1]).write_bytes(base64.b64decode(bundle["keystore_b64"], validate=True))
+          PY
+          KEY_PASS=$(jq -er '.password' <<< "$SIGNING_SECRET")
+          KEY_ALIAS=$(jq -er '.alias' <<< "$SIGNING_SECRET")
+          echo "::add-mask::$KEY_PASS"
+          export KEY_PASS
+          unset SIGNING_SECRET
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Theia-ChatGPT.apk unsigned/app-release-unsigned.apk
           actual=$("$tools/apksigner" verify --print-certs Theia-ChatGPT.apk | sed -n 's/.*certificate SHA-256 digest: //p')
-          test "${actual,,}" = "${CERT_SHA256,,}"
+          test "${actual,,}" = "$CERT_SHA256"
           "$tools/zipalign" -c -P 16 4 Theia-ChatGPT.apk
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
