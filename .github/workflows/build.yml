@@ -1,0 +1,122 @@
+name: Impact Forge — independent Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: forge-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  physics:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        stress: [OFF, ON]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install independent Vulkan test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslc spirv-tools ninja-build
+      - name: Build and test the actual compute pipeline
+        env:
+          ROUND_STRESS: ${{ matrix.stress }}
+        run: |
+          cmake -S native -B build -G Ninja -DROUND_STRESS="$ROUND_STRESS" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          for shader in build/*.spv; do spirv-val --target-env vulkan1.3 "$shader"; done
+          ctest --test-dir build --output-on-failure --output-junit test-results.xml
+          cat build/Testing/Temporary/LastTest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physics-${{ matrix.stress }}
+          path: |
+            build/test-results.xml
+            build/Testing/Temporary/LastTest.log
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          sudo apt-get update -qq
+          sudo apt-get install -y glslc
+      - name: Compile, test, lint
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
+      - name: Inspect the newly built APK
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" | tee badging.txt
+          grep -F "package: name='com.issisx.impactforge'" badging.txt
+          grep -Fx "application-label:'Impact Forge'" badging.txt
+          grep -F "launchable-activity: name='com.issisx.impactforge.MainActivity'" badging.txt
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libimpactforge.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-for-signing
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-reports
+          path: |
+            app/build/reports
+            app/build/test-results
+            badging.txt
+  sign:
+    needs: [physics, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-for-signing
+          path: unsigned
+      - name: Sign, verify, and inspect the installable file
+        env:
+          SIGNING_SECRET: ${{ secrets.THEIA_SIGNING_BUNDLE }}
+          CERT_SHA256: 5ce9ed606bc543db7a6f4a36c94e5c34012e94fca42b02f96f345fe67a8aec90
+        run: |
+          test -n "$SIGNING_SECRET"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          python3 - "$key" <<'PY'
+          import base64,json,os,pathlib,sys
+          bundle=json.loads(os.environ["SIGNING_SECRET"])
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(bundle["keystore_b64"],validate=True))
+          PY
+          KEY_PASS=$(jq -er '.password' <<< "$SIGNING_SECRET")
+          KEY_ALIAS=$(jq -er '.alias' <<< "$SIGNING_SECRET")
+          echo "::add-mask::$KEY_PASS"
+          export KEY_PASS
+          unset SIGNING_SECRET
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner" || sdkmanager "build-tools;35.0.0"
+          "$tools/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Impact-Forge.apk aligned.apk
+          actual=$("$tools/apksigner" verify --print-certs Impact-Forge.apk | sed -n 's/.*certificate SHA-256 digest: //p')
+          test "${actual,,}" = "$CERT_SHA256"
+          "$tools/zipalign" -c -P 16 4 Impact-Forge.apk
+          "$tools/aapt2" dump badging Impact-Forge.apk | tee signed-badging.txt
+          grep -F "package: name='com.issisx.impactforge'" signed-badging.txt
+          grep -Fx "application-label:'Impact Forge'" signed-badging.txt
+          sha256sum Impact-Forge.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Impact-Forge-installable
+          path: Impact-Forge.apk
+          if-no-files-found: error

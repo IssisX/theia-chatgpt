@@ -38,7 +38,8 @@ public:
     float frame(bool run,float yaw,float pitch,float zoom,int view,bool bare){
         if(!swap && !recreate()) return gpu.time();
         uint32_t index=0;
-        VkResult result=vkAcquireNextImageKHR(gpu.device,swap,UINT64_MAX,acquired,VK_NULL_HANDLE,&index);
+        VkResult result=vkAcquireNextImageKHR(gpu.device,swap,100000000,acquired,VK_NULL_HANDLE,&index);
+        if(result==VK_TIMEOUT||result==VK_NOT_READY) return gpu.time();
         if(result==VK_ERROR_OUT_OF_DATE_KHR){recreate(); return gpu.time();}
         if(result!=VK_SUBOPTIMAL_KHR) check(result,"acquire swapchain image");
         gpu.begin();
