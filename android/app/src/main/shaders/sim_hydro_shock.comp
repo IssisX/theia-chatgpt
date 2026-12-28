@@ -1,3 +1,0 @@
-#version 460
-#define SHOCK_ENGINE
-#include "sim_hydro.glsl"

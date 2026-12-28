@@ -1,3 +1,3 @@
-# Theia — independent Android edition
+# Independent giant-impact simulator
 
-This repository is independent of the original Theia projects. Its initial implementation will use the existing native Kotlin/Compose and C++20/Vulkan engine as a reference and retain its tests. Existing installations and saved runs must remain untouched. No APK or phone validation has been completed in this repository yet.
+The copied implementation was removed at the owner's direction. Previous history is retained; this repository must contain independently authored simulator code, not the original Theia application.
