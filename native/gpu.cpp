@@ -60,9 +60,8 @@ void Gpu::init(uint32_t n,const std::string& validation
         std::vector<VkQueueFamilyProperties> families(nfamilies);
         vkGetPhysicalDeviceQueueFamilyProperties(p,&nfamilies,families.data());
         for(uint32_t f=0;f<nfamilies;++f){
-            if(!(families[f].queueFlags&VK_QUEUE_COMPUTE_BIT)) continue;
+            if(!(families[f].queueFlags&VK_QUEUE_COMPUTE_BIT)||!(families[f].queueFlags&VK_QUEUE_GRAPHICS_BIT)) continue;
 #ifdef __ANDROID__
-            if(!(families[f].queueFlags&VK_QUEUE_GRAPHICS_BIT)) continue;
             VkBool32 present=VK_FALSE; check(vkGetPhysicalDeviceSurfaceSupportKHR(p,f,surface,&present),"surface support");
             if(!present) continue;
 #endif
@@ -81,9 +80,9 @@ void Gpu::init(uint32_t n,const std::string& validation
     VkPhysicalDeviceVulkan13Features enabled{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     if(!supported.maintenance4) throw std::runtime_error("Vulkan maintenance4 unavailable");
     enabled.maintenance4=VK_TRUE;
-#ifdef __ANDROID__
     if(!supported.dynamicRendering) throw std::runtime_error("Dynamic rendering unavailable");
     enabled.dynamicRendering=VK_TRUE;
+#ifdef __ANDROID__
     const char* swap=VK_KHR_SWAPCHAIN_EXTENSION_NAME; dc.enabledExtensionCount=1; dc.ppEnabledExtensionNames=&swap;
 #endif
     dc.pNext=&enabled;
@@ -100,7 +99,7 @@ void Gpu::init(uint32_t n,const std::string& validation
     for(uint32_t i=0;i<3;++i){
         bindings[i].binding=i; bindings[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; bindings[i].descriptorCount=1;
         bindings[i].stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;
-        if(i==0) bindings[i].stageFlags|=VK_SHADER_STAGE_VERTEX_BIT;
+        if(i<2) bindings[i].stageFlags|=VK_SHADER_STAGE_VERTEX_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; lc.bindingCount=3; lc.pBindings=bindings;
     check(vkCreateDescriptorSetLayout(device,&lc,nullptr,&layout),"create descriptor layout");
@@ -151,6 +150,9 @@ void Gpu::reset(const Setup& s){
     check(vkQueueWaitIdle(queue),"wait before reset");
     auto p=makeInitial(count,s); std::memcpy(storage[0].mapped,p.data(),p.size()*sizeof(Particle));
     std::memset(storage[1].mapped,0,count*sizeof(V4)); std::memset(storage[2].mapped,0,count*sizeof(V4)*2); elapsed=0;
+    begin();
+    barrier(VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+    dispatch(0,0); submit();
 }
 void Gpu::poisonOutputs(){
     check(vkQueueWaitIdle(queue),"wait before poison");

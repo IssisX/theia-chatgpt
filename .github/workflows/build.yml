@@ -37,6 +37,7 @@ jobs:
           path: |
             build/test-results.xml
             build/Testing/Temporary/LastTest.log
+            build/pictures/
   android:
     runs-on: ubuntu-24.04
     steps:

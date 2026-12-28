@@ -54,7 +54,7 @@ void geometryTest(){
         if(std::abs((b[1].vy-b[0].vy)-a.transverse)>1e-5) throw std::runtime_error("Incorrect transverse velocity");
         for(const auto& v:b){
             const double lo=std::min({v.xx,v.yy,v.zz}),hi=std::max({v.xx,v.yy,v.zz});
-            if(hi/lo>1.30) throw std::runtime_error("Initial planet not spherical");
+            if(hi/lo>1.15) throw std::runtime_error("Initial planet not spherical");
         }
     }
     std::cout<<"27 setup geometry and incoming-vector cases passed\n";

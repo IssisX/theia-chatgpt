@@ -34,9 +34,13 @@ void main(){
     uint i=gl_GlobalInvocationID.x; if(i>=c.n) return;
     Particle a=p[i];
     if(c.mode==0u){
-        float d=0.0;
-        for(uint j=0u;j<c.n;++j) d+=p[j].pos.w*kernel(length(a.pos.xyz-p[j].pos.xyz));
-        rho[i]=vec4(perturb(max(d,1e-6)),0,0,0); return;
+        float d=0.0; vec3 grad=vec3(0);
+        for(uint j=0u;j<c.n;++j) {
+            vec3 delta=a.pos.xyz-p[j].pos.xyz; float r=length(delta);
+            d+=p[j].pos.w*kernel(r);
+            grad+=p[j].pos.w*gradKernel(delta,r);
+        }
+        rho[i]=perturb4(vec4(max(d,1e-6),grad)); return;
     }
     if(c.mode==1u){
         vec3 acc=vec3(0); float heat=0.0, shock=0.0;

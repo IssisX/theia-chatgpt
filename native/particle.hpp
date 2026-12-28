@@ -60,28 +60,41 @@ inline std::vector<Particle> makeInitial(uint32_t n, Setup s) {
         const double sign=b?m[0]/total:-m[1]/total;
         const double cx=sep*sign, ux=vx*sign, uy=vy*sign;
         const double mass=m[b]/counts[b];
-        const double offset=2*pi*random01(s.seed+b), zoff=random01(s.seed+17+b);
-        const uint32_t odd=counts[b]%2;
-        for(uint32_t i=0;i<counts[b];++i){
-            const bool center=odd && i==0;
-            const uint32_t k=center?0:(i-odd)/2;
-            const double fraction=center?0.0:(2*k+odd+1.0)/counts[b];
+        // Each complete group has equal-radius points along three orthogonal axes. Its
+        // mass quadrupole is exactly isotropic, independent of the seed and body size.
+        // Randomly rotate the groups to avoid aligned radial spokes.
+        const uint32_t remainder=counts[b]%6;
+        for(uint32_t first=0;first<counts[b];){
+            const uint32_t group=(first==0&&remainder)?remainder:6;
+            const double fraction=(first+0.5*group)/counts[b];
             const double coord=massCoordinate(fraction), radial=r[b]*coord/pi;
-            const double z=1-2*std::fmod((k+0.5)*0.7548776662466927+zoff,1.0);
-            const double a=offset+k*2.399963229728653;
-            const double xy=std::sqrt(std::max(0.0,1-z*z));
-            const double mirror=center?0.0:((i-odd)%2? -1.0:1.0);
-            const double x=mirror*radial*xy*std::cos(a), y=mirror*radial*xy*std::sin(a), zz=mirror*radial*z;
-            const double omega=b?0:s.spin;
-            // G=1, gamma=2; the analytic hydrostatic model has u=K*rho.
+            const uint32_t key=s.seed+100003*b+11*(first/6+(first?1:0));
+            const double z=1-2*random01(key), phi=2*pi*random01(key+1), twist=2*pi*random01(key+2);
+            const double xy=std::sqrt(std::max(0.0,1-z*z)), cp=std::cos(phi), sp=std::sin(phi);
+            const std::array<double,3> normal{xy*cp,xy*sp,z}, tangent{-sp,cp,0}, bitangent{-z*cp,-z*sp,xy};
+            std::array<double,3> axes[3]{normal,{},{}};
+            for(int axis=0;axis<3;++axis){
+                axes[1][axis]=std::cos(twist)*tangent[axis]+std::sin(twist)*bitangent[axis];
+                axes[2][axis]=-std::sin(twist)*tangent[axis]+std::cos(twist)*bitangent[axis];
+            }
             const double sinc=coord<1e-8?1.0:std::sin(coord)/coord;
             const float u=float(m[b]/(2*r[b])*sinc);
-            Particle q{};
-            q.positionMass={float(cx+x),float(y),float(zz),float(mass)};
-            q.velocityEnergy={float(ux-omega*y),float(uy+omega*x),0,u};
-            q.originMaterial={q.positionMass.x,q.positionMass.y,q.positionMass.z,fraction<s.core?1.f:0.f};
-            q.history={u,0,-1,float(b)};
-            p.push_back(q);
+            for(uint32_t j=0;j<group;++j){
+                std::array<double,3> direction{};
+                if(group==6) {
+                    for(int k=0;k<3;++k) direction[k]=(j%2?-1.0:1.0)*axes[j/2][k];
+                } else if(group>1) {
+                    for(int k=0;k<3;++k) direction[k]=std::cos(2*pi*j/group)*axes[1][k]+std::sin(2*pi*j/group)*axes[2][k];
+                }
+                const double x=radial*direction[0],y=radial*direction[1],zz=radial*direction[2],omega=b?0:s.spin;
+                Particle q{};
+                q.positionMass={float(cx+x),float(y),float(zz),float(mass)};
+                q.velocityEnergy={float(ux-omega*y),float(uy+omega*x),0,u};
+                q.originMaterial={q.positionMass.x,q.positionMass.y,q.positionMass.z,fraction<s.core?1.f:0.f};
+                q.history={u,0,-1,float(b)};
+                p.push_back(q);
+            }
+            first+=group;
         }
     }
     // Remove sampled center-of-mass velocity and position exactly enough for a floating point baseline.
