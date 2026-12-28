@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.window.layout.FoldingFeature
@@ -40,7 +41,7 @@ internal object Native {
     external fun create(surface: Surface): Long
     external fun frame(handle: Long, revision: Int, angle: Float, speed: Float, ratio: Float, core: Float,
                        spin: Float, seed: Int, run: Boolean, yaw: Float, pitch: Float, zoom: Float,
-                       view: Int, bare: Boolean): Float
+                       view: Int, bare: Boolean, width: Int, height: Int): Float
     external fun destroy(handle: Long)
 }
 
@@ -96,6 +97,12 @@ internal class Controller(context: Context) {
 private class ForgeSurface(context: Context, private val controller: Controller) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile private var active = false
     private var worker: Thread? = null
+    @Volatile private var displayWidth=0
+    @Volatile private var displayHeight=0
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+        super.onSizeChanged(w,h,oldw,oldh)
+        displayWidth=w; displayHeight=h
+    }
     private var lastX=0f
     private var lastY=0f
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -119,7 +126,7 @@ private class ForgeSurface(context: Context, private val controller: Controller)
                     val c=controller.commands
                     val s=c.setup
                     controller.clock=Native.frame(handle,c.revision,s.angle,s.speed,s.ratio,s.core,s.spin,s.seed,
-                        c.running,controller.yaw,controller.pitch,controller.zoom,c.view,c.bare)
+                        c.running,controller.yaw,controller.pitch,controller.zoom,c.view,c.bare,displayWidth,displayHeight)
                 }
             } catch(t: Throwable) {
                 controller.error=t.message ?: t.javaClass.simpleName
@@ -168,8 +175,10 @@ class MainActivity : ComponentActivity() {
         val layouts=WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this).map { it.displayFeatures }
         setContent {
             val windowInfo by layouts.collectAsState(initial=emptyList<DisplayFeature>())
-            MaterialTheme(colorScheme=darkColorScheme(primary=Accent,onPrimary=Black,background=Black,surface=Field,onSurface=Color.White)) {
-                ForgeScreen(controller,windowInfo)
+            MaterialTheme(colorScheme=darkColorScheme(primary=Accent,onPrimary=Black,background=Black,onBackground=Color.White,
+                surface=Field,onSurface=Color.White,surfaceVariant=Field,onSurfaceVariant=Quiet,
+                secondaryContainer=Field,onSecondaryContainer=Color.White)) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) { ForgeScreen(controller,windowInfo) }
             }
         }
     }
@@ -194,25 +203,25 @@ class MainActivity : ComponentActivity() {
             Text(if(ready) "%.2f model h".format(time*.224f) else "Vulkan",color=Quiet,style=MaterialTheme.typography.labelMedium)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val wide=maxWidth>=600.dp && horizontalFold==null
-            val availableHeight=maxHeight
+            // Keep one AndroidView at a single composition site. Changing controls or folding must not
+            // detach and recreate the simulation surface (and therefore its live GPU state).
+            val wide=maxWidth>=480.dp && maxWidth>=maxHeight*.78f && horizontalFold==null
             val hingeTop=horizontalFold?.let { with(density){it.bounds.top.toDp()} }
             val hingeHeight=horizontalFold?.let { with(density){it.bounds.height().toDp()} } ?: 0.dp
-            if(wide) {
-                Row(Modifier.fillMaxSize()) {
-                    Scene(c,ready,error,Modifier.weight(1f).fillMaxHeight())
-                    if(expanded) Controls(c,page,{page=it},Modifier.width(232.dp).fillMaxHeight())
-                }
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    if(hingeTop!=null && expanded) {
-                        Scene(c,ready,error,Modifier.fillMaxWidth().height((hingeTop-48.dp).coerceIn(minOf(100.dp,availableHeight*.65f),availableHeight*.65f)))
-                        Spacer(Modifier.height(hingeHeight))
-                    } else {
-                        Scene(c,ready,error,Modifier.fillMaxWidth().weight(if(expanded) 1.25f else 1f))
-                    }
-                    if(expanded) Controls(c,page,{page=it},Modifier.fillMaxWidth().weight(1f))
-                }
+            val controlsWidth=if(wide && expanded) minOf(220.dp,maxWidth*.36f) else 0.dp
+            val sceneHeight=when {
+                !expanded -> maxHeight
+                wide -> maxHeight
+                hingeTop!=null -> (hingeTop-48.dp).coerceIn(0.dp,maxHeight)
+                else -> maxHeight*.66f
+            }
+            val sceneWidth=maxWidth-controlsWidth
+            Scene(c,ready,error,Modifier.align(Alignment.TopStart).width(sceneWidth).height(sceneHeight))
+            if(expanded) {
+                val m=if(wide) Modifier.align(Alignment.CenterEnd).width(controlsWidth).fillMaxHeight()
+                    else Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .height((maxHeight-sceneHeight-hingeHeight).coerceAtLeast(0.dp))
+                Controls(c,page,{page=it},m.background(Color(0xFF080D10)))
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -253,7 +262,7 @@ private val presets=listOf(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(page==0) {
                 Text("Choose an approach",style=MaterialTheme.typography.titleMedium)
-                Text("Experimental model. Moon outcomes not measured.",color=Quiet,style=MaterialTheme.typography.labelSmall)
+                Text("Moon outcomes not measured.",color=Quiet,style=MaterialTheme.typography.labelSmall)
                 for(p in presets) {
                     FilledTonalButton(onClick={c.setup(p.setup,custom=false)},enabled=!state.running,modifier=Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {

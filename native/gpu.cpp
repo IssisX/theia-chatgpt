@@ -95,7 +95,7 @@ void Gpu::init(uint32_t n,const std::string& validation
     ca.commandPool=pool; ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; ca.commandBufferCount=1;
     check(vkAllocateCommandBuffers(device,&ca,&command),"allocate command buffer");
     createBuffer(storage[0],sizeof(Particle)*count);
-    createBuffer(storage[1],sizeof(V4)*count); createBuffer(storage[2],sizeof(V4)*count);
+    createBuffer(storage[1],sizeof(V4)*count); createBuffer(storage[2],sizeof(V4)*count*2);
     VkDescriptorSetLayoutBinding bindings[3]{};
     for(uint32_t i=0;i<3;++i){
         bindings[i].binding=i; bindings[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; bindings[i].descriptorCount=1;
@@ -150,12 +150,12 @@ VkShaderModule Gpu::shader(const uint32_t* words,size_t bytes) const {
 void Gpu::reset(const Setup& s){
     check(vkQueueWaitIdle(queue),"wait before reset");
     auto p=makeInitial(count,s); std::memcpy(storage[0].mapped,p.data(),p.size()*sizeof(Particle));
-    std::memset(storage[1].mapped,0,count*sizeof(V4)); std::memset(storage[2].mapped,0,count*sizeof(V4)); elapsed=0;
+    std::memset(storage[1].mapped,0,count*sizeof(V4)); std::memset(storage[2].mapped,0,count*sizeof(V4)*2); elapsed=0;
 }
 void Gpu::poisonOutputs(){
     check(vkQueueWaitIdle(queue),"wait before poison");
     const float nan=std::numeric_limits<float>::quiet_NaN();
-    for(int b=1;b<=2;++b) std::fill_n(static_cast<V4*>(storage[b].mapped),count,V4{nan,nan,nan,nan});
+    for(int b=1;b<=2;++b) std::fill_n(static_cast<V4*>(storage[b].mapped),count*(b==2?2:1),V4{nan,nan,nan,nan});
 }
 void Gpu::begin(){
     check(vkResetCommandBuffer(command,0),"reset command buffer");
@@ -167,7 +167,7 @@ void Gpu::barrier(VkPipelineStageFlags src,VkAccessFlags sa,VkPipelineStageFlags
     vkCmdPipelineBarrier(command,src,dst,0,1,&b,0,nullptr,0,nullptr);
 }
 void Gpu::dispatch(uint32_t mode,float dt){
-    Push p{}; p.n=count; p.mode=mode; p.dt=dt;
+    Push p{}; p.n=count; p.mode=mode; p.dt=dt; p.time=elapsed;
     vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,compute);
     vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_COMPUTE,computeLayout,0,1,&descriptors,0,nullptr);
     vkCmdPushConstants(command,computeLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(p),&p);

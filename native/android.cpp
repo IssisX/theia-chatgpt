@@ -35,7 +35,10 @@ public:
         if(revision==newRevision) return;
         gpu.reset(s); revision=newRevision;
     }
-    float frame(bool run,float yaw,float pitch,float zoom,int view,bool bare){
+    float frame(bool run,float yaw,float pitch,float zoom,int view,bool bare,int width,int height){
+        if(width>0 && height>0 && (width!=displayWidth||height!=displayHeight)) {
+            displayWidth=width; displayHeight=height; recreate();
+        }
         if(!swap && !recreate()) return gpu.time();
         uint32_t index=0;
         VkResult result=vkAcquireNextImageKHR(gpu.device,swap,100000000,acquired,VK_NULL_HANDLE,&index);
@@ -63,8 +66,9 @@ public:
         VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};
         VkRect2D scissor{{0,0},extent};
         vkCmdSetViewport(gpu.command,0,1,&viewport); vkCmdSetScissor(gpu.command,0,1,&scissor);
-        Camera camera{{float(extent.height)/extent.width,1.8f,std::clamp(zoom,3.8f,22.f),float(view)},
-            {yaw,pitch,bare?1.f:0.f,bare?0.023f:0.11f}};
+        const float aspect=displayWidth>0&&displayHeight>0?float(displayHeight)/displayWidth:float(extent.height)/extent.width;
+        Camera camera{{aspect,2.7f/std::max(1.f,aspect),std::clamp(zoom,3.8f,22.f),float(view)},
+            {yaw,pitch,bare?1.f:0.f,bare?0.021f:0.115f}};
         vkCmdBindPipeline(gpu.command,VK_PIPELINE_BIND_POINT_GRAPHICS,graphics);
         vkCmdBindDescriptorSets(gpu.command,VK_PIPELINE_BIND_POINT_GRAPHICS,graphicsLayout,0,1,&gpu.descriptors,0,nullptr);
         vkCmdPushConstants(gpu.command,graphicsLayout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
@@ -87,7 +91,7 @@ public:
         return gpu.time();
     }
 private:
-    int revision=-1;
+    int revision=-1, displayWidth=0, displayHeight=0;
     VkSwapchainKHR swap{};
     VkExtent2D extent{};
     VkFormat format{};
@@ -147,7 +151,7 @@ private:
         if(caps.maxImageCount) sc.minImageCount=std::min(sc.minImageCount,caps.maxImageCount);
         sc.imageFormat=format; sc.imageColorSpace=selected.colorSpace; sc.imageExtent=extent; sc.imageArrayLayers=1;
         sc.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; sc.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
-        sc.preTransform=caps.currentTransform; sc.presentMode=VK_PRESENT_MODE_FIFO_KHR; sc.clipped=VK_TRUE;
+        sc.preTransform=(caps.supportedTransforms&VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)?VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR:caps.currentTransform; sc.presentMode=VK_PRESENT_MODE_FIFO_KHR; sc.clipped=VK_TRUE;
         for(auto alpha:{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})
             if(caps.supportedCompositeAlpha&alpha){sc.compositeAlpha=alpha; break;}
         check(vkCreateSwapchainKHR(gpu.device,&sc,nullptr,&swap),"create swapchain");
@@ -208,11 +212,11 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_issisx_impactforge_Native_create(JNI
     try{auto s=std::make_unique<forge::Session>(); s->init(env,surface); return reinterpret_cast<jlong>(s.release());}
     catch(const std::exception& e){forge::error(env,e); return 0;}
 }
-extern "C" JNIEXPORT jfloat JNICALL Java_com_issisx_impactforge_Native_frame(JNIEnv* env,jobject,jlong handle,jint rev,jfloat angle,jfloat speed,jfloat ratio,jfloat core,jfloat spin,jint seed,jboolean run,jfloat yaw,jfloat pitch,jfloat zoom,jint view,jboolean bare){
+extern "C" JNIEXPORT jfloat JNICALL Java_com_issisx_impactforge_Native_frame(JNIEnv* env,jobject,jlong handle,jint rev,jfloat angle,jfloat speed,jfloat ratio,jfloat core,jfloat spin,jint seed,jboolean run,jfloat yaw,jfloat pitch,jfloat zoom,jint view,jboolean bare,jint width,jint height){
     try{
         auto& s=*reinterpret_cast<forge::Session*>(handle);
         s.setSetup(rev,{angle,speed,ratio,core,spin,uint32_t(seed)});
-        return s.frame(run,yaw,pitch,zoom,view,bare);
+        return s.frame(run,yaw,pitch,zoom,view,bare,width,height);
     }catch(const std::exception& e){forge::error(env,e); return -1;}
 }
 extern "C" JNIEXPORT void JNICALL Java_com_issisx_impactforge_Native_destroy(JNIEnv*,jobject,jlong handle){delete reinterpret_cast<forge::Session*>(handle);}
