@@ -1,0 +1,184 @@
+name: Native Theia
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-theia-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.prepare.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - name: Check whether native source has been imported
+        id: exists
+        run: |
+          if test -f android/settings.gradle.kts; then
+            echo "import=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "import=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.exists.outputs.import == 'true'
+        with:
+          repository: IssisX/Theia-sim2
+          ref: 3542e25505ab2d1a142ac83921379882765b9044
+          path: upstream
+          persist-credentials: false
+      - name: Import pinned native code without changing the original
+        if: steps.exists.outputs.import == 'true'
+        run: |
+          test ! -e android
+          mv upstream/android android
+          python3 - <<'PY'
+          from pathlib import Path
+          for path in Path("android").rglob("*"):
+              if not path.is_file():
+                  continue
+              try:
+                  text = path.read_text()
+              except UnicodeError:
+                  continue
+              updated = text.replace("com.issisx.theiaimpact3d", "com.issisx.theiachatgpt")
+              if path.name == "strings.xml":
+                  updated = updated.replace("Theia Impact 3D", "Theia ChatGPT")
+              if path.name == "README.md":
+                  updated = ("# Imported reference documentation\n\n"
+                             "Historical test results below belong to the original project. "
+                             "They are not proof of this independent build or its behavior on a phone.\n\n" + updated)
+              if updated != text:
+                  path.write_text(updated)
+          PY
+          # The original signing script pins a different application's certificate.
+          rm android/tools/sign_apk.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- android
+          git commit -m "Import pinned native engine with independent application identity"
+          git push origin HEAD:main
+      - name: Record exact build revision
+        id: prepare
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  physics:
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, up, down]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+      - name: Install Vulkan and shader tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev glslc spirv-tools ninja-build
+      - name: Build and test
+        env:
+          ROUNDING: ${{ matrix.mode }}
+        run: |
+          args=()
+          if [[ "$ROUNDING" != normal ]]; then
+            args+=("-DGLSLC=$PWD/android/native-tests/loose_glslc.py")
+          fi
+          cmake -S android/native-tests -B build/native -G Ninja "${args[@]}"
+          cmake --build build/native
+          mkdir -p build/native/results
+          ctest --test-dir build/native --output-on-failure --parallel 2 --output-junit results/ctest.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: physics-${{ matrix.mode }}
+          path: build/native/results/
+  app:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Install Android native tools
+        run: |
+          for package in "ndk;30.0.16248370" "cmake;3.31.5"; do
+            [ -d "$ANDROID_HOME/${package/;//}" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$package" > /dev/null
+          done
+      - name: Test, lint and build
+        working-directory: android
+        env:
+          GITHUB_SHA: ${{ needs.source.outputs.revision }}
+        run: |
+          ./gradlew --continue testDebugUnitTest lintDebug assembleRelease -Pabis=arm64-v8a
+          test -z "$(git status --porcelain app/schemas)"
+          python3 tools/check_apk.py app/build/outputs/apk/release/app-release-unsigned.apk arm64-v8a
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-intermediate
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-reports
+          path: |
+            android/app/build/reports
+            android/app/build/test-results
+  signed-apk:
+    needs: [app, physics, source]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-intermediate
+          path: unsigned
+      - name: Sign with the owner's stable private key
+        id: sign
+        env:
+          KEY_B64: ${{ secrets.THEIA_SIGNING_KEY_B64 }}
+          KEY_PASS: ${{ secrets.THEIA_SIGNING_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.THEIA_SIGNING_KEY_ALIAS }}
+          CERT_SHA256: ${{ secrets.THEIA_SIGNING_CERT_SHA256 }}
+        run: |
+          if [[ -z "$KEY_B64" || -z "$KEY_PASS" || -z "$KEY_ALIAS" || -z "$CERT_SHA256" ]]; then
+            echo "::warning::Signing not configured. No installable APK will be published."
+            exit 0
+          fi
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 -d > "$key"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Theia-ChatGPT.apk unsigned/app-release-unsigned.apk
+          actual=$("$tools/apksigner" verify --print-certs Theia-ChatGPT.apk | sed -n 's/.*certificate SHA-256 digest: //p')
+          test "${actual,,}" = "${CERT_SHA256,,}"
+          "$tools/zipalign" -c -P 16 4 Theia-ChatGPT.apk
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: Theia-ChatGPT-installable
+          path: Theia-ChatGPT.apk
+          if-no-files-found: error
