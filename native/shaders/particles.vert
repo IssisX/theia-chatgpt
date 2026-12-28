@@ -9,6 +9,7 @@ layout(location=2) out float bare;
 layout(location=3) out vec2 sphereDepth;
 layout(location=4) out float glow;
 layout(location=5) out vec4 surfaceNormal;
+layout(location=6) out float localDensity;
 const vec2 quad[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
 void main(){
     Particle a=p[gl_InstanceIndex];
@@ -20,6 +21,7 @@ void main(){
     float f=c.projection.y/max(z,0.3);
     local=quad[gl_VertexIndex];
     vec4 d=rho[gl_InstanceIndex];
+    localDensity=d.x;
     // Local volume comes from the solver's own density. Bound isolated display splats
     // to avoid making a tiny amount of diffuse material look like a huge solid rock.
     float size=c.angles.z>0.5?c.angles.w*clamp(pow(max(a.pos.w/0.00055,0.0),1.0/3.0),0.65,1.5)

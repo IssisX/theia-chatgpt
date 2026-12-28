@@ -16,7 +16,20 @@ inline Camera cameraFor(int width,int height,float yaw,float pitch,float zoom,in
 class ParticleDraw {
     Gpu* gpu{};
     VkPipelineLayout layout{};
-    VkPipeline pipeline{}, guidePipeline{};
+    VkPipeline pipeline{}, guidePipeline{}, surfacePipeline{};
+    VkPipelineLayout surfaceLayout{};
+    VkDescriptorSetLayout surfaceDescriptors{};
+    VkDescriptorPool surfacePool{};
+    VkDescriptorSet surfaceSet{};
+    VkSampler sampler{};
+    VkImage matterImage{};
+    VkImageView matterView{};
+    VkDeviceMemory matterMemory{};
+    VkExtent2D matterExtent{};
+    VkFormat outputFormat{};
+    bool matterReady{};
+    void destroyMatter();
+    void transitionMatter(VkImageLayout before,VkImageLayout after,VkPipelineStageFlags src,VkAccessFlags sa,VkPipelineStageFlags dst,VkAccessFlags da);
     VkBuffer guideBuffer{};
     VkDeviceMemory guideMemory{};
     void* guideMapped{};
@@ -28,6 +41,7 @@ public:
     ~ParticleDraw(){reset();}
     void init(Gpu& owner,VkFormat format);
     void reset();
+    void resize(VkExtent2D extent);
     void setGuide(const std::vector<V4>& points);
     void record(VkExtent2D extent,VkImageView color,VkImageView depth,const Camera& camera,bool showGuide=false);
 };

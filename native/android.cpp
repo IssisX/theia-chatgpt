@@ -169,6 +169,7 @@ private:
         check(vkAllocateMemory(gpu.device,&mem,nullptr,&depthMemory),"depth memory");
         check(vkBindImageMemory(gpu.device,depth,depthMemory,0),"bind depth"); depthView=view(depth,VK_FORMAT_D32_SFLOAT,VK_IMAGE_ASPECT_DEPTH_BIT);
         draw.init(gpu,format);
+        draw.resize(extent);
         draw.setGuide(preview.lines);
         return true;
     }

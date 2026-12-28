@@ -338,7 +338,7 @@ private val presets=listOf(
                         Text(value,style=MaterialTheme.typography.bodyLarge)
                     }
                     FilledTonalButton(onClick={
-                        val report="Impact Forge\\nModel time: "+reading.time+"\\nSetup: "+state.setup+"\\n"+rows.joinToString("\\n"){it.first+": "+it.second}
+                        val report="Impact Forge\nModel time: "+reading.time+"\nSetup: "+state.setup+"\n"+rows.joinToString("\n"){it.first+": "+it.second}
                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Impact Forge report",report))
                     },modifier=Modifier.fillMaxWidth()) { Text("Copy report") }
                     Text("Negative radial speed means the original material centers are closing. After mixing they are not individual clumps.",color=Quiet,style=MaterialTheme.typography.labelSmall)
