@@ -50,7 +50,9 @@ jobs:
           gradle-version: '8.9'
       - name: Install Android build tools
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdk"
+          "$sdk" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
           sudo apt-get update -qq
           sudo apt-get install -y glslc
       - name: Compile, test, lint
@@ -105,7 +107,7 @@ jobs:
           export KEY_PASS
           unset SIGNING_SECRET
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          test -x "$tools/apksigner" || sdkmanager "build-tools;35.0.0"
+          test -x "$tools/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
           "$tools/zipalign" -P 16 -f 4 unsigned/app-release-unsigned.apk aligned.apk
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out Impact-Forge.apk aligned.apk
           actual=$("$tools/apksigner" verify --print-certs Impact-Forge.apk | sed -n 's/.*certificate SHA-256 digest: //p')
