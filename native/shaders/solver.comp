@@ -1,0 +1,72 @@
+#version 450
+layout(local_size_x=64) in;
+struct Particle { vec4 pos; vec4 vel; vec4 origin; };
+layout(std430,set=0,binding=0) buffer Particles { Particle p[]; };
+layout(std430,set=0,binding=1) buffer Density { vec4 rho[]; };
+layout(std430,set=0,binding=2) buffer Forces { vec4 force[]; };
+layout(push_constant) uniform Params { uint n; uint mode; float dt; float h; float eps; float gamma; float cooling; float pad; } c;
+const float PI=3.141592653589793;
+float perturb(float x) {
+#ifdef ROUND_STRESS
+    if(x==0.0) return x;
+    // Shift one representable float away from zero at each selected output.
+    return uintBitsToFloat(floatBitsToUint(x)+1u);
+#else
+    return x;
+#endif
+}
+vec4 perturb4(vec4 x) { return vec4(perturb(x.x),perturb(x.y),perturb(x.z),perturb(x.w)); }
+float kernel(float r) {
+    float q=r/c.h;
+    if(q>=2.0) return 0.0;
+    float a=1.0/(PI*c.h*c.h*c.h);
+    if(q<1.0) return a*(1.0-1.5*q*q+0.75*q*q*q);
+    float t=2.0-q; return a*0.25*t*t*t;
+}
+vec3 gradKernel(vec3 d,float r){
+    if(r<1e-6 || r>=2.0*c.h) return vec3(0);
+    float q=r/c.h, t=2.0-q;
+    float a=1.0/(PI*c.h*c.h*c.h*c.h);
+    float g=q<1.0?(-3.0*q+2.25*q*q):(-0.75*t*t);
+    return d*(a*g/r);
+}
+void main(){
+    uint i=gl_GlobalInvocationID.x; if(i>=c.n) return;
+    Particle a=p[i];
+    if(c.mode==0u){
+        float d=0.0;
+        for(uint j=0u;j<c.n;++j) d+=p[j].pos.w*kernel(length(a.pos.xyz-p[j].pos.xyz));
+        rho[i]=vec4(perturb(max(d,1e-6)),0,0,0); return;
+    }
+    if(c.mode==1u){
+        vec3 acc=vec3(0); float heat=0.0;
+        float di=rho[i].x, ui=max(a.vel.w,0.0);
+        float pi=(c.gamma-1.0)*di*ui, ci=sqrt(max(c.gamma*(c.gamma-1.0)*ui,0.0));
+        for(uint j=0u;j<c.n;++j){
+            if(j==i) continue;
+            Particle b=p[j]; vec3 d=a.pos.xyz-b.pos.xyz;
+            float r2=dot(d,d), inv=inversesqrt(r2+c.eps*c.eps), r=sqrt(r2);
+            acc-=b.pos.w*d*(inv*inv*inv);
+            if(r>=2.0*c.h) continue;
+            float dj=rho[j].x, uj=max(b.vel.w,0.0), pj=(c.gamma-1.0)*dj*uj;
+            float cj=sqrt(max(c.gamma*(c.gamma-1.0)*uj,0.0));
+            vec3 dv=a.vel.xyz-b.vel.xyz, g=gradKernel(d,r);
+            float approach=dot(dv,d), visc=0.0;
+            if(approach<0.0){
+                float mu=c.h*approach/(r2+0.01*c.h*c.h);
+                visc=(-0.5*(ci+cj)*mu+2.0*mu*mu)/max(0.5*(di+dj),1e-6);
+            }
+            float pressure=pi/(di*di)+pj/(dj*dj)+visc;
+            acc-=b.pos.w*pressure*g;
+            heat+=0.5*b.pos.w*pressure*dot(dv,g);
+        }
+        force[i]=perturb4(vec4(acc,heat-c.cooling*ui*ui)); return;
+    }
+    // Kick-drift-kick; each invocation exclusively updates its own particle.
+    a.vel.xyz+=0.5*c.dt*force[i].xyz;
+    a.vel.w=max(0.0,a.vel.w+0.5*c.dt*force[i].w);
+    if(c.mode==2u) a.pos.xyz+=c.dt*a.vel.xyz;
+    a.pos.xyz=perturb4(vec4(a.pos.xyz,0)).xyz;
+    a.vel=perturb4(a.vel);
+    p[i]=a;
+}

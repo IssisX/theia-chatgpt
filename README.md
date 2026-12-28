@@ -1,3 +1,12 @@
-# Independent giant-impact simulator
+# Impact Forge — independent giant-impact simulator
 
-The copied implementation was removed at the owner's direction. Previous history is retained; this repository must contain independently authored simulator code, not the original Theia application.
+Fresh implementation, authored against the owner's December 28, 2026 brief. No previous simulator source, assets or UI is included. Android application ID: com.issisx.impactforge. The previously configured private signing secret is used only for signing.
+
+## First milestone
+A Vulkan 1.3 storage-buffer particle solver, deterministic two-body initial conditions, direct all-pairs SPH density and symmetric pressure/gravity forces, kick-drift-kick integration, artificial viscosity and shock heating. Native Vulkan particle drawing and camera; native Compose controls. The first particle count is deliberately small.
+
+This is an **experimental numerical baseline**, not a validated lunar-formation model. It uses an idealized pressure law, not measured iron/rock EOS. No measured moon outcomes, tree gravity, capped spatial neighbors, adaptive thermal scaling, clump or orbital identification, HDR surface reconstruction, replay or persistent background runs are claimed. Direct all-pairs work does not scale to 250,000. These are outstanding requirements, not hidden switches. Phone operation is unverified.
+
+The workflow builds the same shaders for host tests and Android. It requires synchronization validation, a GPU-assisted validation pass and a separate arithmetic-perturbation pass before signing. The perturbation pass is a stress approximation, not a guarantee of all device rounding modes. Host tests poison solver output buffers, check finite initialized output, exact mass and approximate energy/momentum conservation. Host tests cannot prove the mobile graphics path.
+
+Only the signed artifact is intended for installation. A working APK must be confirmed on the Fold 6 before claiming phone support.
