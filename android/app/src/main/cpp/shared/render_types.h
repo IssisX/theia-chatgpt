@@ -1,0 +1,129 @@
+// Per-frame renderer data shared by C++ and GLSL.
+#ifndef THEIA_SHARED_RENDER_TYPES_H
+#define THEIA_SHARED_RENDER_TYPES_H
+
+#include "gpu_types.h"
+
+#ifdef __cplusplus
+namespace theia::gpu {
+#endif
+
+#define VIEW_THERMAL 0u
+#define VIEW_VELOCITY 1u
+#define VIEW_MATERIAL 2u
+#define VIEW_PHASE 3u
+
+#define OVERLAY_GRID 1u
+#define OVERLAY_ROCHE 2u
+#define OVERLAY_ESCAPE 4u
+#define OVERLAY_LABELS 8u
+#define OVERLAY_TRAILS 16u
+#define OVERLAY_SHOCKS 32u
+#define LOOK_LIQUID 64u        // the balls are drawn as one closed liquid surface
+#define LOOK_CUT 128u          // everything above the plane of the orbits is left out
+// How the recorded moments before and after the shown one note shock fronts, one of FRONTS_*.
+#define SHOWN_FRONTS_A 8
+#define SHOWN_FRONTS_B 10
+#define FRONTS_NONE 0u         // not at all, the word holds the heating instead
+#define FRONTS_SHORT 1u        // build 94: eight bits each for time and energy
+#define FRONTS_NOTED 2u        // see front.glsl
+
+#define RAMP_BLACKBODY 0       // chroma of a Planck radiator, w = display intensity
+#define RAMP_IRON 1            // signature core palette, w = display intensity
+#define RAMP_VELOCITY 2
+#define RAMP_TEMPERATURE 3     // unused stops keep the table square
+#define RAMP_COUNT 4
+#define RAMP_SAMPLES 64
+#define RAMP_MAX_KELVIN 16000.0f
+#define RAMP_MAX_SPEED 1.6f    // code units, 12.7 km/s
+
+#define MAX_SHELLS 5
+
+// Standing on Earth: matter in a narrow column under the eye is counted by height, for the CPU to find the ground.
+#define GROUND_BINS 128u
+#define GROUND_WORDS 5u         // particles, the highest one's height, sum of their velocities
+#define GROUND_HEIGHT 65536.0f  // units per Earth radius
+#define GROUND_SPEED 4096.0f    // units per code speed
+#define SKY_OFFSET (GROUND_BINS * GROUND_WORDS)  // then the matter in the sky: particles, sum of the ways to them
+#define SKY_WORDS 4u
+#define SKY_WAY 1024.0f         // units per 1
+
+// Hot matter that lights up what is near: summed in a coarse grid around Earth, then listed.
+#define LAMP_CELLS 12
+#define LAMP_CELL 0.5f          // Earth radii
+#define LAMP_CELL_WORDS 7u      // light in three colors, position weighted with it, weight
+#define MAX_LAMPS 192u
+#define LAMP_HEAD 4u            // words before the list; the first is how many there are
+#define LAMP_WORDS 8u           // position, -, color, -
+#define LAMP_UNIT 1.0e6f        // units per light of one Earth radius squared
+#define LAMP_WEIGHT 1024.0f
+
+#define SHADOW_SIZE 1024
+#define SHADOW_HALF 1.7f        // Earth radii that the shadow map reaches to each side of Earth
+#define SHADOW_DEPTH 14.0f      // and toward the sun and away from it
+
+#define FALLS_BACK 0.8f          // code time after a blast until rock that it threw up is back
+
+struct FrameUniforms {
+    MAT4 viewProj;
+    MAT4 view;
+    VEC4 camPos;        // w: projection scale (cot of half the vertical field of view)
+    VEC4 camRight;      // w: aspect
+    VEC4 camUp;         // w: principal point offset x (NDC)
+    VEC4 camForward;    // w: principal point offset y (NDC)
+    VEC4 target;        // HDR width, height, 1/width, 1/height
+    VEC4 output_;       // display width, height, pixels per dp, bloom strength
+    VEC4 sun;           // direction to the sun, w: exposure
+    VEC4 surface;       // crust albedo in the thermal view, w: sunlight strength
+    VEC4 planet;        // Earth center, radius
+    VEC4 planetVel;     // Earth velocity, w: gravitational parameter
+    VEC4 roche;         // x: limit radius, y: tube radius, z: opacity, w: grid opacity
+    UVEC4 mode;         // view mode, overlay and look flags, particle count, highlighted clump slot
+    VEC4 range;         // near, far, 1 / log(far / near), the moment shown live, 0 to 2
+    VEC4 replay;        // x: segment fraction (live: share of new results to show), y: segment duration,
+                        // z: particle mass, w: eta
+    VEC4 quality;       // x: fraction of buried splats drawn (each then carries 1/x of the opacity)
+                        // y: share of the soft glow in the picture, the rest is hard balls
+                        // z: share of the bloom, w: how much of the iron core shines through rock
+    VEC4 ground;        // up from Earth's center to the eye, radius of the column looked at (0 = not on the ground)
+    VEC4 groundLook;    // x: height of one bin, y: 1 = sun and hot matter light the scene as they would, not evenly
+                        // z: what is left of the even light then, w: share of a particle's face in the light it gives off
+    VEC4 sunRight;      // the plane that the sun shines at
+    VEC4 sunUp;
+    VEC4 shock;         // x: 1 = what is in a shock shines and throws sparks
+                        // y: how fast rock swallows the light of a front, per Earth radius (0 = fronts are not drawn)
+                        // z: how far they bend the picture behind them, w: light left for all that is not in a shock
+    VEC4 lamps;         // hot matter and shocks light what is near them: x: how much (0 = not at all), y: most lamps
+    VEC4 rain;          // rock that falls back: x: how much it burns (0 = not drawn), y: time since the last strong blast,
+                        // z: how dark the night side is, w: time since the blast before that one (0 = there is none)
+    VEC4 shell[MAX_SHELLS];       // center, radius
+    VEC4 shellColor[MAX_SHELLS];  // rgb, rim exponent (0 = unused). Negative: a blast, strength and axis instead of rgb
+    VEC4 flash[2];                // of each blast
+    VEC4 materialColor[4];
+    VEC4 phaseColor[5];
+    VEC4 turned[2];               // before the start: where each planet's axis stands, sine and cosine of its turn
+};
+
+// Screen-space-thick antialiased segment.
+struct LineSegment {
+    VEC4 a;       // xyz, half width in pixels
+    VEC4 b;       // xyz, dash period in pixels (0 = solid)
+    VEC4 colorA;
+    VEC4 colorB;
+    VEC4 extra;   // x: 1 = coordinates are already pixels, y: occlusion strength, z: dash phase
+                  // w: 1 = starts where the segment before ended, 2 = the next one starts where this ends, 3 = both
+};
+
+struct Glyph {
+    VEC4 rect;    // x, y, width, height in display pixels
+    VEC4 uv;      // u0, v0, u1, v1
+    VEC4 color;   // premultiplied by nothing; alpha is opacity
+    VEC4 halo;    // x: halo opacity, y: distance-field pixel range
+};
+
+#ifdef __cplusplus
+static_assert(sizeof(LineSegment) == 80);
+static_assert(sizeof(Glyph) == 64);
+}  // namespace theia::gpu
+#endif
+#endif

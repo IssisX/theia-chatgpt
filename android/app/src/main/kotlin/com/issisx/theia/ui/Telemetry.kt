@@ -1,0 +1,152 @@
+package com.issisx.theia.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.issisx.theia.model.Body
+import com.issisx.theia.model.BodyKind
+import com.issisx.theia.model.Telemetry
+
+internal class Stat(val label: String, val value: String, val color: Color = Ink.text)
+
+/** The two numbers that say whether the physics can be trusted. */
+private fun drifts(t: Telemetry) = listOf("Energy drift" to t.energyDriftPct, "Spin drift" to t.angularMomentumDriftPct)
+    .map { (label, value) -> Stat(label, formatDrift(value), if (driftIsBad(value)) Ink.red else Ink.text) }
+
+/** What the run has come to: the Moon that may be, what is in orbit and what is lost, then everything else. */
+@Composable
+internal fun DataPage(screen: Screen) {
+    val t = screen.state.telemetry
+    val (seed, disk, escaping) = results(t)
+    Big(screen, "Moon seed, in Moons", seed.value, First, seed.color)
+    if (screen.low) {
+        Row {
+            for (stat in listOf(disk, escaping)) Box(Modifier.weight(1f)) { Big(screen, stat.label, stat.value, Third, stat.color) }
+        }
+    } else {
+        for (stat in listOf(disk, escaping)) Big(screen, stat.label, stat.value, Third, stat.color)
+    }
+    if (screen.state.bodies.isNotEmpty()) BodyList(screen)
+    if (screen.state.bookmarks.isNotEmpty()) HitList(screen)
+    Column {
+        Heading("Rock")
+        Facts(screen, rock(t))
+    }
+    Column {
+        Heading("Checks")
+        Facts(screen, drifts(t) + listOf(Stat("Frames/s", fixed(t.fps, 0)), Stat("Steps/s", fixed(t.stepsPerSecond, 0))))
+    }
+    Button("Copy report", screen.actions::copyReport, Modifier.fillMaxWidth())
+}
+
+/** The three numbers a run is about, in Moon masses and in percent of everything. */
+internal fun results(t: Telemetry) = listOf(
+    Stat("Moon seed", formatMass(t.moonSeedMassLunar), Ink.cyan),
+    Stat("Disk, in Moons", formatMass(t.diskMassLunar)),
+    Stat("Escaping", formatPercent(t.escapingPct), Ink.blue),
+)
+
+private fun rock(t: Telemetry) = listOf(
+    Stat("Hottest", "${formatCount(t.peakTempK.toLong())} K"),
+    Stat("Vapor", formatPercent(t.vaporPct)),
+    Stat("Melt", formatPercent(t.meltPct)),
+    Stat("Disk iron", formatPercent(t.diskIronPct)),
+)
+
+private fun kindColor(kind: BodyKind): Color = when (kind) {
+    BodyKind.EARTH -> Ink.text
+    BodyKind.IMPACTOR -> Ink.soft
+    BodyKind.CLUMP -> Ink.faint
+    BodyKind.MOON_SEED -> Ink.cyan
+    BodyKind.ESCAPING -> Ink.blue
+}
+
+private fun kindName(kind: BodyKind): String = when (kind) {
+    BodyKind.EARTH -> "planet"
+    BodyKind.IMPACTOR -> "impactor"
+    BodyKind.CLUMP -> "clump"
+    BodyKind.MOON_SEED -> "moon seed"
+    BodyKind.ESCAPING -> "escaping"
+}
+
+/** Every body the analysis found. Tapping one makes the camera follow it and tells more; tapping again stops. */
+@Composable
+private fun BodyList(screen: Screen) {
+    val bodies = screen.state.bodies
+    val trackedId = screen.state.trackedId
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Heading("Bodies, in Moons", trailing = "Tap to follow")
+        OpeningList(
+            bodies, 1, bodies.firstOrNull { it.id == trackedId },
+            cell = { body, modifier ->
+                val tracked = body.id == trackedId
+                BodyRow(body, tracked, modifier) { screen.actions.track(if (tracked) 0 else body.id) }
+            },
+            more = { Box(Modifier.padding(start = 14.dp, bottom = 4.dp)) { Facts(screen, details(it)) } },
+        )
+    }
+}
+
+/** Every hit of the recording. The time line only names those it has room for. */
+@Composable
+private fun HitList(screen: Screen) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Heading("Hits, in hours", trailing = "Tap to see one")
+        for (mark in screen.state.bookmarks) {
+            Line(mark.title, formatHours(mark.hours), opens = false) { screen.actions.scrubTo(mark.hours) }
+        }
+    }
+}
+
+@Composable
+private fun BodyRow(body: Body, tracked: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier
+            .height(LineHeight)
+            .clip(Corner)
+            .background(if (tracked) Ink.picked else Ink.field(pressed))
+            .semantics { selected = tracked }
+            .press(interaction, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(8.dp)) { drawCircle(kindColor(body.kind)) }
+        Txt(body.name, Modifier.weight(1f).padding(horizontal = 6.dp), color = if (tracked) Ink.amber else Ink.text, maxLines = 1, shadow = true)
+        Txt(formatMass(body.massLunar), size = 13.sp, color = if (tracked) Ink.amber else Ink.text, weight = FontWeight.Medium, maxLines = 1, shadow = true)
+    }
+}
+
+private fun details(body: Body): List<Stat> = buildList {
+    add(Stat("Kind", kindName(body.kind)))
+    add(Stat("Iron", formatPercent(body.ironPct), Ink.cyan))
+    if (body.kind != BodyKind.EARTH) {
+        val bound = body.semiMajorAxis > 0 && body.eccentricity < 1
+        add(Stat("Distance", "${fixed(body.distance, 1)} R⊕"))
+        add(Stat("Orbit size", if (bound) "${fixed(body.semiMajorAxis, 1)} R⊕" else "—"))
+        add(Stat("Eccentricity", fixed(body.eccentricity, 2)))
+        add(Stat("Period", formatPeriod(body.periodHours), if (body.periodHours.isInfinite()) Ink.blue else Ink.text))
+    }
+}
